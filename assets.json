@@ -1,0 +1,38 @@
+{
+  "scene/artifacts/surround/gaussian.npz": {
+    "pieces": [
+      "f59519a617428e6d78f5b74bf7775c11efbfbbdcb3a972080bdf180c0a19a7ff.part",
+      "15c40cb0ebb420241a811129c65b75052d8b5410382dbdf3c0dac39c9a226ab9.part",
+      "324991d59c9c1b2462d92e7bf27ac88bf5de2ac60aa0874ff2216c92ff38bb2b.part",
+      "d8cf4bc8828b7572ad59ba37d6db40cbba57734f346aa288575067a43d28623c.part"
+    ],
+    "sha256": "7b9463bbf469729a717deb28cae3d750721e15054137ac54a9c72e429a82e9fa"
+  },
+  "scene/artifacts/visual.npy": {
+    "pieces": [
+      "1f76f1749a696a9199e4ae7e2cda33b72a71a0f02c49a9acad20c840de8bfef6.part",
+      "b3d36febd775f86f16f25bc81422af333939a749dd6e4c6fb23a38b35a3682a3.part",
+      "372baef67d05af8ce5e6cc632073b7ad4ad6c7ec2b0b66c13d4d51d5179c184f.part",
+      "217af32df8dead3d9696ff1d3a0029ee2bd41f542249abb108ce4720a9f1e759.part",
+      "bcdc4986b6199844f99b33f32d7ee9474219805e768609b461e865f07d3a5a00.part",
+      "30751899663bb3324ee4ab06ac60d4731be5c4797bc79ca5ed943bef8e38c4f2.part"
+    ],
+    "sha256": "d65c0ba42f6430d31126b5b081bcd717b9abf830706f8ba3f772d782cbe98f0f"
+  },
+  "scene/data/direct.npz": {
+    "pieces": [
+      "1be4f62c7c230b7bbfc6fb03e4950328324fef42d04ee30b3814ad891ae5acaf.part",
+      "152816eda69c99930d07243b9a7673d6a5fb76045d064cfda1802383338199cd.part"
+    ],
+    "sha256": "5b257d712c7ea7d0f30b95df3b214e42f350a47791d6d2ac5d3afc7a96619a52"
+  },
+  "scene/source/Isaac/PhysicalChess.usdc": {
+    "pieces": [
+      "3550584fce81fb02fa9f50935c8e49c464344e3ccb4da8f35a6560de35a25998.part",
+      "da95d4aa8a65aed5dab6328e9fbfe7c6ef6eb25da56b77a2bf6c2b2dca382f0a.part",
+      "a3bfb8ab3cb2aa3ae82d4dad81d505d7eb316e8c13f5e733f0b4a2a119661cc2.part",
+      "6419bfb4773da1324a9f297b07a374f69d88f18cbd33f5850e12f3f6e79a1dc7.part"
+    ],
+    "sha256": "9a6eade585108b00b8c24b96332cf0fba763be359bd748a91bc7f648eb443b58"
+  }
+}

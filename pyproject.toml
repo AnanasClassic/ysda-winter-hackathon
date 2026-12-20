@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "winter-hackathon"
+version = "1.0.0"
+description = "Winter UR10e • Participant SDK and simulation"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy==2.5.5", "scipy==1.18.1", "mujoco==4.1.0", "pillow==13.0.0",
+  "opencv-python-headless==5.1.0.95", "trimesh==5.2.4", "shapely==2.2.0",
+  "PyOpenGL==3.1.10", "moderngl==5.13.0", "glcontext==3.2.0",
+]
+
+[project.optional-dependencies]
+mujoco = []
+isaac = []
+gym = ["gymnasium>=1.2,<2"]
+
+[tool.setuptools]
+packages = ["sdk", "sorbonne", "sorbonne_control", "service", "rig", "runtime", "scenarios", "tools"]
+py-modules = ["winter_geometry"]
+package-dir = {sorbonne = "scene/sorbonne"}
+
+[tool.setuptools.package-data]
+sdk = ["spec.json", "_masks.cpp"]
+sorbonne_control = ["guard.cpp", "demo.json"]
+sorbonne = ["*.glsl", "*.vert", "*.frag", "*.cpp"]
