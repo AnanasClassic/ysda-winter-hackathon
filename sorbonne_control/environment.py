@@ -33,6 +33,30 @@ def due(i, hz):
     return (i * HZ + hz - 1) // hz
 
 
+class LinearArmTarget:
+    """Sample absolute policy targets once per controller tick, before limiting."""
+
+    def __init__(self, q, policy_hz=POLICY_HZ):
+        self.steps = due(1, policy_hz)
+        self.current = self.end = np.array(q, dtype=float, copy=True)
+        self.index = self.steps
+
+    def advance(self, q):
+        # A repeated command (including a jaw-only update) must not restart
+        # the ramp. An early replacement starts at the last sampled point.
+        if not np.array_equal(q, self.end):
+            self.start = self.current
+            self.end = np.array(q, dtype=float, copy=True)
+            self.index = 0
+        if self.index < self.steps:
+            self.index += 1
+            if self.index == self.steps:
+                self.current = self.end
+            else:
+                self.current = self.start + (self.end - self.start) * (self.index / self.steps)
+        return self.current
+
+
 def next_policy_tick(tick, hz=POLICY_HZ):
     """Next decision on the simulation grid, skipping elapsed slots."""
     return due(tick * hz // HZ + 1, hz)
@@ -170,6 +194,7 @@ class Env:
         c.reset()
         self.scene.reset(objects, c)
         self.goal = None
+        self.arm_target = None
         self.path = deque()
         self.tick = self.decision = 0
         self.capture_index = 1
@@ -260,6 +285,7 @@ class Env:
 
     def cancel(self):
         self.goal = None
+        self.arm_target = None
         self.path.clear()
 
     def set_target(self, q_target, gripper_width):
@@ -270,6 +296,7 @@ class Env:
         validated = plan(self.controller, points)
         self.path = validated
         self.goal = None
+        self.arm_target = None
 
     def advance(self, n=1, *, deadline=None, keys=None):
         if self.closed:
@@ -294,9 +321,11 @@ class Env:
             elif self.goal is None:
                 c.brake("" if not np.any(c.v) else "cancel")
             else:
-                g = self.goal
+                if self.arm_target is None:
+                    self.arm_target = LinearArmTarget(old[:6], self.policy_hz)
+                g = self.goal.copy()
+                g[:6] = self.arm_target.advance(g[:6])
                 if self.scene.pinched and g[6] > old[6]:
-                    g = g.copy()
                     g[6] = old[6]
                 c.step(g, deadline=deadline)
             checked = time.monotonic()

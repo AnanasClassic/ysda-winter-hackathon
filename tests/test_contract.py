@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ContractTests(unittest.TestCase):
     def test_upstream(self):
         manifest = json.loads((ROOT / "upstream.json").read_text())
-        self.assertEqual(manifest["commit"], "52e8c36aadd9d3cad14eb2ce655d9b578e40f34a")
+        self.assertEqual(manifest["commit"], "61bd109ade1f0576c9287307dc9a06fc6020e7de")
         files = manifest["files"]
         required = {
             "sdk/spec.json", "sdk/gymnasium_env.py", "runtime/episode.py",
