@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ContractTests(unittest.TestCase):
     def test_upstream(self):
         manifest = json.loads((ROOT / "upstream.json").read_text())
-        self.assertEqual(manifest["commit"], "dcd1cc67427ff05c6b973fb3149a8c1fd593331b")
+        self.assertEqual(manifest["commit"], "340eb273f2d7c0a6472b5dc5f08447ccc661f07e")
         files = manifest["files"]
         required = {
             "sdk/spec.json", "sdk/gymnasium_env.py", "runtime/episode.py",
@@ -55,6 +55,9 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(spec["motion"], asdict(PROFILE))
         self.assertEqual(tuple(spec["joints"]), tuple(model.JOINTS))
         np.testing.assert_array_equal(spec["home"], HOME[:6])
+        self.assertEqual(winter.DIAMETERS, (50, 55, 60, 65, 70, 75, 80))
+        self.assertEqual(spec["variable"]["ornament_diameter_m"], [.05, .08])
+        self.assertEqual(spec["variable"]["ornament_step_m"], .005)
         rules = spec["rules"]
         self.assertEqual(rules["gift_radius_m"], TREE_SCORE_RADIUS)
         self.assertEqual(rules["gift_height_m"], [0, festive.CLEARANCE])

@@ -109,21 +109,24 @@ def branches():
     return limbs
 
 
-def wires():
-    yield ROOT, STEM, 0.009
+BRANCH_HALF_WIDTH = .005
+
+
+def wires(stem=STEM):
+    yield ROOT, stem, 0.009
     for a, b, _ in branches():
-        yield a, b, 0.005
+        yield a, b, BRANCH_HALF_WIDTH
 
 
-def solids():
+def solids(*, offset=(0, 0, -COM), stem=STEM):
     base = planter()
-    base["vertices"][:, 2] -= COM
+    base["vertices"] += offset
     yield dict(
         type="mesh", vertices=base["vertices"].tolist(), faces=base["faces"].tolist()
     )
-    for a, b, radius in wires():
+    for a, b, radius in wires(stem):
         g = box(a, b, radius)
-        g["p"][2] -= COM
+        g["p"] += offset
         yield g
 
 
@@ -256,19 +259,20 @@ def draw(u, root):
         )
 
 
+def raster_data(v, f):
+    tri = v[f]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1.0e-12)
+    d = np.empty((len(f) * 3, 8), "f")
+    d[:, :3] = tri.reshape(-1, 3)
+    d[:, 3:6] = np.repeat(n, 3, axis=0)
+    d[:, 6:] = 0.0
+    return d
+
+
 @lru_cache(None)
 def raster():
-    out = []
-    for c, v, f in batches():
-        tri = v[f]
-        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1.0e-12)
-        d = np.empty((len(f) * 3, 8), "f")
-        d[:, :3] = tri.reshape(-1, 3)
-        d[:, 3:6] = np.repeat(n, 3, axis=0)
-        d[:, 6:] = 0.0
-        out.append((c, d))
-    return out
+    return [(c, raster_data(v, f)) for c, v, f in batches()]
 
 
 def raster_records(s):
@@ -278,6 +282,7 @@ def raster_records(s):
             path="/Props/" + s["name"] + "/Part" + str(i),
             owner=s["name"],
             material="prop",
+            two_sided=c in PINE,
             diffuse=c,
             rough=0.52,
             metal=0.08,

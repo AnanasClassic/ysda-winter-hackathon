@@ -5,6 +5,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation as R
 from functools import lru_cache
 from .paths import ROOT
+from . import winter_fir
 
 PIN_HEIGHT_MM = 10
 BORE_RADIUS_MM = 4.65
@@ -23,9 +24,9 @@ HANGER_EYE_Z = .01175
 HANGER_EYE_HEIGHT = .00494
 HANGER_HALF_HEIGHT = (HANGER_EYE_Z + HANGER_EYE_HEIGHT/2)/2
 HANGER_RADIUS = .009
-BOUGH_HALF_WIDTH = .004
+BOUGH_HALF_WIDTH = winter_fir.BRANCH_HALF_WIDTH
 COVER_MM = 0.44
-DIAMETERS = tuple(range(45, 96, 5))
+DIAMETERS = tuple(range(50, 81, 5))
 # Provisional force for a pair of bare 8x2 mm discs. Not a measured rating.
 PULL = 3.35
 # Estimate from the Crown reconstruction. Not a guaranteed pose of the star.
@@ -219,60 +220,35 @@ def leader_profile(s):
     return [(.013, leader_root(s)), (.008, tip-.005), (.005, tip)]
 
 
+# Keep the axis of the scoring twig at local XY = 0. The Gifts mesh
+# uses a COM origin and its slightly inclined trunk starts in the planter.
+FIR_OFFSET = -winter_fir.stem_at(CROWN_HEIGHT - TOPPER_DEPTH)
+FIR_OFFSET[2] = 0.
+CLIP_RADIUS = .0014
+
+
 def boughs(s):
-    """Secondary boughs share the same centerlines in both engines.
-    Their geometry is independent of which branches carry a cup."""
-    rng = np.random.default_rng(405)
-    # Reserve the initial volume of each possible hanging cup, including its
-    # rigid eye. Shorten crossing wires at their first intersection. Positions
-    # of unoccupied sites are retained so selection cannot change the tree.
-    centres = np.asarray(s["winter"].get("hanger_centres", []))
-    wire_radius = BOUGH_HALF_WIDTH * np.sqrt(2.)
-    clearance = wire_radius + np.hypot(HANGER_RADIUS, HANGER_HALF_HEIGHT)
-    # Full whorls on the same three tiers as the main limbs, then the crown.
-    # Keep every wire and every needle, including the ones behind ornaments.
-    for i, (z, r, n, lift) in enumerate([
-        (.094, .181, 10, .045), (.107, .225, 13, .040),
-        (.242, .202, 12, .058), (.259, .188, 11, .049),
-        (.260, .177, 11, .033), (.396, .145, 9, .061),
-        (.406, .118, 8, .040), (.455, .099, 7, .055),
-        (.49, .077, 6, .060),
-    ]):
-        for j in range(n):
-            a = 2 * np.pi * (j + i * 0.43) / n + rng.uniform(-0.075, 0.075)
-            root = v3(0, 0, z + rng.uniform(-0.009, 0.009))
-            tip = root + v3(
-                r * np.cos(a), r * np.sin(a), lift * rng.uniform(.85, 1.15)
-            ) * rng.uniform(0.86, 1.04)
-            # Leave the central twig exposed. A diagonal wire emerging
-            # just below its root can still intersect the star's open bell.
-            radial = np.linalg.norm(tip[:2])
-            t = min(1., (TOPPER_RADIUS+wire_radius)/radial)
-            if root[2] + t*(tip[2]-root[2]) + wire_radius > leader_root(s):
-                continue
-            if centres.size:
-                direction = tip-root
-                length = np.linalg.norm(direction)
-                direction /= length
-                offsets = centres-root
-                projection = offsets @ direction
-                radial2 = (offsets*offsets).sum(1) - projection**2
-                hit = (projection > 0) & (radial2 < clearance**2)
-                if hit.any():
-                    entry = projection[hit] - np.sqrt(clearance**2-radial2[hit])
-                    tip = root + direction*min(length, entry.min())
-            yield root, tip
+    for a, b, _ in winter_fir.branches():
+        yield a + FIR_OFFSET, b + FIR_OFFSET
+
+
+def clips(s):
+    """Short ties between the wire tips and the cord pivots."""
+    for i, face in zip(s["winter"]["branch_ids"], sockets(s), strict=True):
+        tip = winter_fir.branches()[i][1] + FIR_OFFSET
+        pivot = face + [0, 0, PIVOT]
+        if np.linalg.norm(pivot - tip) > 1e-8:
+            yield tip, pivot
 
 
 def solids(s):
     f = s["form"]
     if f == "fir":
-        yield lathe([(59, 0), (74, 23), (61, 71), (32, 88)])
-        yield box(v3(0, 0, 0.07), v3(0, 0, leader_root(s)), 0.010)
-        for a, b in s["winter"]["branches"]:
-            yield box(a, b, 0.009)
-        for a, b in boughs(s):
-            yield box(a, b, BOUGH_HALF_WIDTH)
+        # The separate tapered leader takes over at the top of the trunk.
+        stem = v3(0, 0, leader_root(s)) - FIR_OFFSET
+        yield from winter_fir.solids(offset=FIR_OFFSET, stem=stem)
+        for a, b in clips(s):
+            yield box(a, b, CLIP_RADIUS)
     elif f == "leader":
         yield lathe([(1000*r, 1000*z) for r, z in leader_profile(s)])
     elif f == "hanger":

@@ -8,6 +8,13 @@ import mujoco as mj
 from .model import *
 
 
+SNOW_PARTS = {"base", "scarf", "hat", "pompom", "earmuffs"}
+ROLLING_FORMS = SNOW_PARTS | {"ornament"}
+# Provisional effective rolling-friction length. A 40 mm radius ball on
+# the calibrated 1.14 degree incline needs about 0.80 mm to stand still.
+ROLLING_M = 0.0012
+
+
 def fmt(x):
     return " ".join("%.11g" % v for v in np.ravel(x))
 
@@ -170,16 +177,28 @@ def compile_xml(cfg, items, links, visual=False, driven=False, limits=False):
         for a, b in itertools.product(fixed, mobile):
             key = owners[b]
             mu = max(0.57, items[key].get("friction", 0.57))
+            # Rolling resistance is a property of the table contact only.
+            rolling = (
+                a == "working_surface__0"
+                and items[key]["kind"] == "winter"
+                and items[key]["form"] in ROLLING_FORMS
+            )
+            # Several bell wedges can hit the thin twig at once. With the
+            # hard wall impedance their opposing impulses can eject the star.
+            # Use MuJoCo's standard compliance only for this contact pair.
+            bell = (items[key].get("form") == "topper"
+                    and items.get(owners[a], {}).get("form") == "leader")
+            resistance = f"{ROLLING_M} {ROLLING_M}" if rolling else ".0001 .0001"
             ET.SubElement(
                 contact,
                 "pair",
                 geom1=a,
                 geom2=b,
-                condim="4",
+                condim="6" if rolling else "4",
                 solref=normal,
                 solreffriction=".04 1",
-                solimp=".99 .999 .0005",
-                friction=f"{mu} {mu} .0004 .0001 .0001",
+                solimp=".90 .95 .001" if bell else ".99 .999 .0005",
+                friction=f"{mu} {mu} .0004 {resistance}",
             )
     if visual:
         from .native import visuals
@@ -255,6 +274,22 @@ class Backend:
             self.state()
             for _ in range(180):
                 state = self.advance(1, None)
+            # Randomly oriented snow parts may still be tipping. Let them
+            # settle under gravity before the first exposure, up to 3 s extra.
+            parts = [k for k, s in specs.items() if s.get("form") in SNOW_PARTS]
+            if parts:
+                quiet = 0
+                hz = self.cfg.physics_hz
+                stride = max(1, round(0.02 * hz))
+                for _ in range(3 * hz // stride):
+                    state = self.advance(stride, None)
+                    speeds = np.array([state["objects"][k]["velocity"] for k in parts])
+                    if np.max(abs(speeds[:, :3])) > 0.0002 or np.max(abs(speeds[:, 3:])) > 0.01:
+                        quiet = 0
+                    else:
+                        quiet += stride
+                        if quiet >= 0.1 * hz:
+                            break
             return state
         return self.state()
 

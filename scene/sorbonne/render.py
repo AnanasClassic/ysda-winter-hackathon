@@ -35,21 +35,9 @@ class Ray:
         self.calibration = None
 
     def reset(self, specs):
-        key = [
-            (
-                k,
-                o["kind"],
-                o["size"],
-                o.get("color"),
-                o.get("symbol"),
-                o.get("raised"),
-                o.get("form"),
-                o.get("pattern"),
-                o.get("ribbon"),
-                o.get("winter"),
-            )
-            for k, o in specs.items()
-        ]
+        from .visual import visual_signature
+
+        key = visual_signature(specs)
         if self.specs != key:
             self.kit.call("visual", specs, self.quality, self.led)
             if self.calibration is not None:

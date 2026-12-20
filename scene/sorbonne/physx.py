@@ -17,6 +17,8 @@ from .model import *
 from . import pads
 
 CONTACT_OFFSET_M = 0.00008
+ROLLING_FORMS = {"base", "scarf", "hat", "pompom", "earmuffs", "ornament"}
+ROLLING_M = .0012
 
 
 def xf(t):
@@ -196,8 +198,9 @@ class Physics:
                 # The 3 g jointed cup sees both pivot and face impulses.
                 # Resolve these together even for the heaviest ornament.
                 hanger = s.get("form") == "hanger"
-                b.CreateSolverPositionIterationCountAttr(96 if hanger else 12)
-                b.CreateSolverVelocityIterationCountAttr(24 if hanger else 4)
+                rolling = s.get("form") in ROLLING_FORMS
+                b.CreateSolverPositionIterationCountAttr(96 if hanger else (36 if rolling else 12))
+                b.CreateSolverVelocityIterationCountAttr(24 if hanger else (12 if rolling else 4))
                 if hanger:
                     from .winter import PIVOT
 
@@ -226,17 +229,67 @@ class Physics:
             raise RuntimeError("PhysX stage attach failed")
         # Sdf path handles must refer to live prim paths on this stage.
         # Temporary paths built before stage creation may be recycled.
+        # Winter rolling resistance at the table only. The scale is the same
+        # effective contact length as in the two MuJoCo rolling directions.
+        self.roll_inertia = {
+            k: float(min(mass_frame(specs[k])[1])) for k in self.dyn
+            if specs[k].get("form") in ROLLING_FORMS
+        }
+        self.roll_state = {}
+        self.table_normal = table_pose()[:3, 2]
         self.ids = {
             k: PhysicsSchemaTools.sdfPathToInt(self.dyn[k][0].GetPath())
-            for k in (*self.field.balls, *self.field.hangers)
+            for k in (*self.field.balls, *self.field.hangers, *self.roll_inertia)
         }
         # Only Winter props require gravity settling before the initial camera frame.
         if any(s["kind"] == "winter" for s in specs.values()):
             self.state()
             for _ in range(180):
                 state = self.advance(1, None)
+            # Let dropped parts settle before time zero. No pose edits or locks.
+            if self.roll_inertia:
+                quiet = 0
+                for _ in range(round(4.5 / self.dt)):
+                    state = self.advance(1, None)
+                    speeds = np.array([state["objects"][k]["velocity"] for k in self.roll_inertia])
+                    if np.max(abs(speeds[:, :3])) > 0.002 or np.max(abs(speeds[:, 3:])) > 0.04:
+                        quiet = 0
+                    else:
+                        quiet += 1
+                        if quiet >= 0.1 / self.dt:
+                            break
             return state
         return self.state()
+
+    def _rolling(self):
+        # Integrate small elastic rolling angles. Limit torque by the preceding
+        # normal load and release the contact memory when leaving the surface.
+        import carb
+        load = {}
+        for a, b, data, points in self._manifolds():
+            key = b if a == "working_surface" else a if b == "working_surface" else None
+            if key not in self.roll_inertia:
+                continue
+            for j in points:
+                d = data[j]
+                n, f = d.normal, d.impulse
+                impulse = abs(n.x*f.x + n.y*f.y + n.z*f.z)
+                if impulse > 0:
+                    load[key] = load.get(key, 0.) + impulse / self.dt
+        next_state = {}
+        for k, force in load.items():
+            n = self.table_normal
+            w = self.last[k]["velocity"][3:]
+            w = w - n*(w @ n)
+            factor = self.roll_inertia[k] / self.dt
+            limit = ROLLING_M * force
+            elastic = self.roll_state.get(k, 0.) + (.14 * factor) * w
+            elastic *= min(1., limit / max(float(np.linalg.norm(elastic)), 1.e-15))
+            next_state[k] = elastic
+            torque = -elastic - (.65 * factor) * w
+            torque *= min(1., limit / max(float(np.linalg.norm(torque)), 1.e-15))
+            self.sim.apply_torque(self.id.ToLongInt(), self.ids[k], carb.Float3(*torque.tolist()))
+        self.roll_state = next_state
 
     def _steps(self, n, frames):
         dt = self.dt
@@ -265,6 +318,8 @@ class Physics:
                         "Force",
                     )
                     self.sim.apply_torque(*ref, carb.Float3(*t.tolist()))
+            if self.roll_inertia:
+                self._rolling()
             self.sim.simulate(dt, self.tick * dt)
             self.sim.fetch_results()
             self.elapsed += dt
@@ -273,8 +328,11 @@ class Physics:
 
     def advance(self, n, frames):
         # Full public interface for replay and arbitrary diagnostics.
-        for _ in self._steps(n, frames):
-            pass
+        for substep in self._steps(n, frames):
+            if self.roll_inertia and substep + 1 < n:
+                self.api.update_transformations(False, True, True, False)
+                self.last = self._objects()
+                self._read_report()
         self.api.update_transformations(False, True, True, False)
         return self.state()
 
@@ -403,7 +461,7 @@ class Physics:
             stop = closing and max(loads.values()) >= pads.STALL_N
             final = i == n - 1
             # Magnetic forces depend on the preceding substep, including velocities.
-            full = final or self.field.balls or mode == "settle"
+            full = final or self.field.balls or self.roll_inertia or mode == "settle"
             if full or mode in ("snowmen", "tree"):
                 self.api.update_transformations(False, True, True, False)
             if full:

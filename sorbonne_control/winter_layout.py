@@ -2,14 +2,14 @@
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R
-from sorbonne.winter import HEADS, CAP, RIM, PIVOT, snow_geo, solids, DIAMETERS, COVER_MM, STAR_WIDTH, STAR_HEIGHT, CROWN_HEIGHT, HANGER_HALF_HEIGHT, v3
+from sorbonne.winter import HEADS, CAP, RIM, PIVOT, snow_geo, solids, DIAMETERS, COVER_MM, STAR_WIDTH, STAR_HEIGHT, CROWN_HEIGHT, HANGER_HALF_HEIGHT, FIR_OFFSET
 from sorbonne.winter_visual import batches
 from sorbonne.model import table_pose, shape_pose
-from sorbonne import inside_limits, WALL_HEIGHT
+from sorbonne import inside_limits, WALL_HEIGHT, winter_fir
 from .layout import FLOOR
 from functools import lru_cache
 
-from sorbonne.noel import DESIGNS, linear
+from sorbonne.noel import DESIGNS, THREAD_COLORS, linear
 
 PALETTE = [list(linear(bytes.fromhex(row[0]))) for row in DESIGNS]
 
@@ -32,35 +32,26 @@ def prop(name, form, pos, size, mass=0.05, rot=None, fixed=False, color=None, **
     )
 
 
+# Keep red, burgundy and coral prints out of the non-reference pool.
+OTHER_DESIGNS = (1, 2, 3, 5, 6, 8, 10, 11, 12, 14, 15)
+
+# Offsets in mm from wire ends to cord pivots, in the unrotated fir.
+# Fitted for clearance of the Ø80 shell, cup, neighbouring wires and table.
+# All ties fit within the needle tuft. The wire geometry never changes.
+TIES_MM = {
+    0: (0, 0, 0), 1: (0, 0, 0), 2: (0, 0, 0), 3: (0, 0, 0),
+    4: (0, 0, 0), 5: (0, 0, 0), 6: (0, 0, 0), 7: (-3, 7, 3),
+    8: (0, 0, 0), 10: (-1, -8, 4), 12: (0, 0, 0), 14: (3, 9, 5),
+    15: (2, 0, 2), 17: (1, 4, 2),
+}
+
+
 def branches(rng, m):
-    # Accessible outer tips. Lower branches stay below all neighbouring swept spheres.
-    arcs = []
-    limbs = []
-    for i, (r, z, n) in enumerate(
-        [(0.231, 0.141, 7), (0.184, 0.293, 5), (0.137, 0.445, 4)]
-    ):
-        for a in np.linspace(-0.09, np.pi + 0.09, n) + rng.uniform(-0.022, 0.022, n):
-            unit = v3(np.cos(a), np.sin(a), 0)
-            h = z + rng.uniform(-0.003, 0.003)
-            b = unit * (r + rng.uniform(-0.004, 0.004)) + v3(0, 0, h + 0.017)
-            limbs.append([[0.0, 0.0, h - 0.022], b.tolist()])
-            arcs.append((b - v3(0, 0, PIVOT)).tolist())
-        for a in np.linspace(np.pi + 0.46, 2 * np.pi - 0.46, n - 1):
-            limbs.append(
-                [
-                    [0.0, 0.0, z - 0.024],
-                    [0.89 * r * np.cos(a), 0.80 * r * np.sin(a), z + 0.016],
-                ]
-            )
-    points = np.array(arcs)
-    chosen = [int(rng.integers(len(arcs)))]
-    while len(chosen) < m:
-        d2 = ((points[:, None] - points[chosen]) ** 2).sum(-1).min(1)
-        d2[d2 < (max(DIAMETERS) / 1000)**2] = 0
-        if d2.sum() == 0:
-            raise RuntimeError("Not enough accessible branches")
-        chosen.append(int(rng.choice(len(arcs), p=d2 / d2.sum())))
-    return limbs, points[chosen].tolist(), points
+    tips = winter_fir.branches()
+    sites = np.array([tips[i][1] + np.array(d)*.001 for i, d in TIES_MM.items()])
+    sites += FIR_OFFSET - [0, 0, PIVOT]
+    chosen = rng.choice(len(sites), m, replace=False)
+    return np.array(list(TIES_MM))[chosen].tolist(), sites[chosen].tolist(), sites
 
 
 def scatter(rng, radii, xmin, *, exclude=None):
@@ -119,6 +110,39 @@ def rest_rotation(rng, radius):
     return R.from_euler("ZYZ", [yaw, np.pi-max(angles), roll])
 
 
+def ball_set(seed, n, diameter, rng):
+    """Mix two reference sizes with other decorations in a repeatable random order.
+
+    Explicit diameter is retained for single-size local geometry tests.
+    A separate RNG keeps changes to finish independent of the branch generator.
+    """
+    ref = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(93,)))
+    if diameter is not None:
+        if diameter not in DIAMETERS:
+            raise ValueError("diameter in 50:5:80")
+        sizes = np.full(n, diameter)
+    else:
+        sizes = rng.choice([d for d in DIAMETERS if d not in (50, 80)], n)
+        order = ref.permutation(n)
+        big, small = map(int, ref.integers(1, 3, 2))
+        if big + small > n:
+            if ref.integers(2):
+                big -= 1
+            else:
+                small -= 1
+        sizes[order[:big]] = 80
+        sizes[order[big:big + small]] = 50
+    selected = {int(i): (0, True) for i in np.flatnonzero(sizes == 80)}
+    # Draw without replacement. Only explicit single-diameter tests can
+    # exhaust the five colours, in which case start a fresh shuffled batch.
+    colors = []
+    for i in np.flatnonzero(sizes == 50):
+        if not colors:
+            colors = ref.permutation(list(THREAD_COLORS)).tolist()
+        selected[int(i)] = (colors.pop(), False)
+    return sizes, selected
+
+
 def generate(
     mode, seed, count=None, extra=None, diameter=None, cover=COVER_MM, colored=False
 ):
@@ -157,20 +181,18 @@ def generate(
     k = int(rng.integers(4)) if extra is None else extra
     if not 3 <= n <= 10 or k not in range(4) or not 0 <= cover <= 2:
         raise ValueError("ornaments count 3..10, extra 0..3, cover 0..2 mm")
-    if diameter is not None and diameter not in DIAMETERS:
-        raise ValueError("diameter in 45:5:95")
-    radii = (
-        rng.choice(DIAMETERS, n) if diameter is None else np.full(n, diameter)
-    ) * 0.0005
-    limbs, points, sites = branches(rng, n + k)
-    up = table_pose()[2, :3]
+    sizes, references = ball_set(seed, n, diameter, rng)
+    radii = sizes * .0005
+    ids, points, sites = branches(rng, n + k)
+    yaw = R.from_euler("z", rng.uniform(-np.pi, np.pi)).as_matrix()
+    up = yaw.T @ table_pose()[2, :3]
     tree = prop(
         "fir",
         "fir",
         [0, 0, 0],
         [0, 0, CROWN_HEIGHT],
         fixed=True,
-        branches=limbs,
+        branch_ids=ids,
         sockets=points,
         hanger_centres=(sites + [0,0,PIVOT] - (PIVOT-HANGER_HALF_HEIGHT)*up).tolist(),
         cover_mm=float(cover),
@@ -181,9 +203,10 @@ def generate(
     footprint = np.linalg.norm(rigid[:,:2], axis=1).max()
     tree["size"][:2] = [2*footprint]*2
     slope = (inside_limits(WALL_HEIGHT)[2]-FLOOR[2]) / WALL_HEIGHT
-    crown = np.vstack([rigid, *(v for _, v, _ in batches(tree))])
+    local = np.vstack([rigid, *(v for _, v, _ in batches(tree))])
+    crown = np.einsum("ij,kj->ki", yaw, local)
     largest = max(radii)
-    mounted = np.asarray(points) + [0,0,PIVOT] - (PIVOT+largest+CAP)*up
+    mounted = (np.asarray(points) + [0,0,PIVOT] - (PIVOT+largest+CAP)*up) @ yaw.T
     room = largest*np.hypot(1.,slope) - slope*mounted[:,2,None]
     lo = np.maximum(FLOOR[:2] - (crown[:,:2] + slope*crown[:,2:]).min(0),
                     (FLOOR[:2]-mounted[:,:2]+room).max(0))
@@ -191,7 +214,9 @@ def generate(
                     (FLOOR[2:]-mounted[:,:2]-room).min(0))
     lo[0], hi[0] = max(lo[0], -.20), min(hi[0], .20)
     centre = rng.uniform(lo, hi)
-    tree["pose"] = table_pose(*centre, 0).tolist()
+    pose = table_pose(*centre, 0)
+    pose[:3, :3] = pose[:3, :3] @ yaw
+    tree["pose"] = pose.tolist()
     # The leader is a distinct fixed contact body at the tree origin.
     leader = prop("leader", "leader", [0,0,0], [.026,.026,CROWN_HEIGHT], fixed=True)
     leader["pose"] = tree["pose"]
@@ -205,16 +230,23 @@ def generate(
     result = [tree, leader]
     design_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(92,)))
     for i, (center, r) in enumerate(zip(xy[1:], radii)):
-        design = int(design_rng.integers(len(DESIGNS)))
+        design = int(design_rng.choice(OTHER_DESIGNS))
         # A smooth and a patterned finish for each base colour.
         patterned = bool(design_rng.integers(2))
+        color = PALETTE[design]
+        white = False
+        if i in references:
+            design, white = references[i]
+            patterned = design in THREAD_COLORS
+            color = list(linear(THREAD_COLORS[design] if patterned else (232, 15, 44)))
         mass = .009 + .03 * (r / .045)**2
         mount_mass = .0023  # provisional lower cup, seat and disc, included in mass
         result.append(prop(
             "ball" + str(i), "ornament", [*center, r+.0001], [2*r]*3,
-            mass, rest_rotation(rng, r), color=PALETTE[design], design=design,
+            mass, rest_rotation(rng, r), color=color, design=design,
             patterned=patterned, phase=float(design_rng.random()),
             offset=mount_mass*(r+CAP/2)/mass,
+            **({"white_mount": True} if white else {}),
         ))
     for i, point in enumerate(points):
         # The short cord is tied to the branch tip. Initialise along world gravity.

@@ -62,8 +62,8 @@
   },
   "variable": {
     "ornament_diameter_m": [
-      0.045,
-      0.095
+      0.05,
+      0.08
     ],
     "ornament_step_m": 0.005,
     "tree_pose": "estimate from images",

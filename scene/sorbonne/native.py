@@ -48,6 +48,12 @@ def subdivide(a, levels):
 def vertex_data(mesh):
     a = mesh["data"].copy()
     a[:, 7] = 1.0 - a[:, 7]
+    if mesh.get("two_sided"):
+        # RTX draws both sides of the flat needles. Keep backface culling
+        # on for the room, walls and robot in native MuJoCo.
+        back = a.reshape(-1, 3, 8)[:, [0, 2, 1], :].reshape(-1, 8)
+        back[:, 3:6] *= -1.
+        a = np.concatenate((a, back))
     if mesh["material"] == "Baked_East" and a[:, 3].mean() > 0:
         # The USD is two-sided. Classic GL culls the face whose original
         # winding points out of the surveyed room. Retain the UVs per vertex.
@@ -200,6 +206,14 @@ def visuals(cfg, root, bodies, items, links, meshes=None, params_mj=None):
             params.update(metallic=str(metal), roughness=str(rough),
                           specular=str(.04*(1.-metal)+metal*float(np.mean(col))),
                           shininess=str(min(1., (2./max(rough, .08)**4 - 2.) / 128.)))
+        if r.get("two_sided"):
+            # Pine needles in classic GL lack the occlusion from nearby strips.
+            col *= .44
+            params.update(specular=".018")
+        if name == "Noel_threaded":
+            # Classic MuJoCo uses Phong for highlights on the textured shell.
+            params.update(metallic=str(r["metal"]), roughness=str(r["rough"]),
+                          specular=".24", shininess=".72")
         if name == "Acrylic_base":
             params.update(shininess=".99", specular=".076")
         if name.startswith("Baked_"):
@@ -346,12 +360,7 @@ class Native:
         self.rig = {k: RIG[k] for k in cfg.cameras}
 
     def reset(self, specs):
-        sig = str(
-            [
-                (k, v["kind"], v["size"], v.get("color"), v.get("symbol"), v.get("raised"))
-                for k, v in specs.items()
-            ]
-        )
+        sig = visual_signature(specs)
         if self.signature != sig:
             self.load(make(self.cfg, specs), sig)
         from .plate import apply
@@ -443,7 +452,7 @@ class Native:
                 # frame appears as a semi-transparent depth return.
                 transparent_ids = {i for i, _ in self.transparent_materials}
                 saved = [float(m.mat_rgba[i, 3]) for i, _ in self.transparent_materials]
-                saved_cull = bool(scn.flags[mj.mjtRndFlag.mjRND_CULL_FACE])
+                saved_flags = scn.flags.copy()
                 saved_categories = [int(scn.geoms[j].category) for j in range(scn.ngeom)]
                 saved_geom_alpha = [float(scn.geoms[j].rgba[3]) for j in range(scn.ngeom)]
                 for i, _ in self.transparent_materials:
@@ -456,6 +465,9 @@ class Native:
                 for j in range(scn.ngeom):
                     scn.geoms[j].category = 1 if scn.geoms[j].matid in transparent_ids else 0
                 scn.flags[mj.mjtRndFlag.mjRND_CULL_FACE] = False
+                # Only the depth buffer is read in the second pass.
+                scn.flags[mj.mjtRndFlag.mjRND_SHADOW] = False
+                scn.flags[mj.mjtRndFlag.mjRND_REFLECTION] = False
                 try:
                     mj.mjr_render(view, scn, self.c)
                     glass_z = np.empty((H, W), np.float32)
@@ -464,7 +476,7 @@ class Native:
                     for j, category in enumerate(saved_categories):
                         scn.geoms[j].category = category
                         scn.geoms[j].rgba[3] = saved_geom_alpha[j]
-                    scn.flags[mj.mjtRndFlag.mjRND_CULL_FACE] = saved_cull
+                    scn.flags[:] = saved_flags
                     for (i, _), value in zip(self.transparent_materials, saved):
                         m.mat_rgba[i, 3] = value
                 glass_z = glass_z[::-1]

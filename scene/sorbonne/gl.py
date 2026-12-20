@@ -40,8 +40,8 @@ def attr(r):
     diff = r["diffuse"]
     if m.startswith("Baked_"):
         code = 1
-    elif m.startswith(("NVIDIA_", "Rig1290_")):
-        # The arm is opaque. Keep the two PBR scalars in the per-face attributes.
+    elif m.startswith(("NVIDIA_", "Rig1290_")) or m == "Noel_threaded":
+        # Opaque PBR materials carry two scalars in the per-face attributes.
         return (16.0 + float(r["metal"]), 1.0, float(r["rough"])), diff
     elif m == "board":
         code = 2
@@ -96,12 +96,7 @@ class Raster:
         self.rig = {k: RIG[k] for k in cfg.cameras}
 
     def reset(self, specs):
-        sig = str(
-            [
-                (k, v["kind"], v["size"], v.get("color"), v.get("symbol"), v.get("raised"))
-                for k, v in specs.items()
-            ]
-        )
+        sig = visual_signature(specs)
         if sig == self.signature:
             return
         self.close()

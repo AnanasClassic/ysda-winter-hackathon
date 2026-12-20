@@ -29,7 +29,7 @@ class Winter:
         if mode == "ornaments":
             self.names.append("star")
             self.points["star"] = 3
-            self.profile = "ornaments-floor-v7"
+            self.profile = "ornaments-floor-v9"
         self.limit_s = self.DEFAULT_LIMIT_S
 
     def props(self):

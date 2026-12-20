@@ -39,6 +39,15 @@ def room_meshes():
         yield r
 
 
+def visual_signature(specs):
+    """Snapshot the visual inputs, including nested Winter material settings."""
+    return str([
+        (k, v["kind"], v["size"], v.get("color"), v.get("symbol"), v.get("raised"),
+         v.get("form"), v.get("pattern"), v.get("ribbon"), v.get("winter"))
+        for k, v in specs.items()
+    ])
+
+
 def records(cfg, specs):
     assets = list(_meshes(ART / "visual"))
     present = set()
@@ -84,9 +93,10 @@ def records(cfg, specs):
         import trimesh
 
         if s["kind"] == "winter":
-            from .winter_visual import surface
+            from .winter_visual import raster_records
 
-            m = surface(s)
+            yield from raster_records(s)
+            continue
         elif s["kind"] == "festive":
             if s["form"] == "tree":
                 from .winter_fir import raster_records

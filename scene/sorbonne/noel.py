@@ -19,3 +19,13 @@ def linear(rgb):
 
 
 PLASTIC = linear(RED)
+
+
+# Each ID refers to a pre-baked map. Keep these out of the random print pool.
+THREAD_COLORS = {
+    16: (20, 122, 57),    # emerald
+    17: (24, 58, 158),    # blue
+    18: (241, 238, 222),  # pearl
+    19: (249, 168, 22),   # yellow
+    20: (239, 126, 185),  # pink
+}

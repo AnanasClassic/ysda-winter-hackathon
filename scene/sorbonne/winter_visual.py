@@ -3,19 +3,14 @@
 from .winter import *
 from collections import defaultdict
 
-from .noel import PLASTIC
+from .noel import PLASTIC, THREAD_COLORS
 INK = (0.008, 0.012, 0.026)
 WHITE = (0.9, 0.93, 0.96)
 BRASS = (0.80, 0.475, 0.138)
 CHAMPAGNE = (0.99, 0.795, 0.436)
 CRYSTAL = (0.944, 0.935, 0.873)
 LAMP = (1.0, 0.81, 0.43)
-PINE = [
-    (0.027, 0.074, 0.026),
-    (0.057, 0.127, 0.041),
-    (0.113, 0.186, 0.074),
-    (0.011, 0.038, 0.014),
-]
+PINE = winter_fir.PINE
 
 
 def ring(profile, n=24):
@@ -65,12 +60,13 @@ def bauble_uv(f, n=64):
     return np.stack((u, (f // n) * (2/n)),axis=2).astype('f')
 
 
-def batches(s):
+def _parts(s):
     batches = defaultdict(list)
 
-    def add(col, mesh, p=0, rot=None):
+    def add(col, mesh, p=0, rot=None, *, shell=False):
         v, f = mesh
-        batches[tuple(col)].append(((v if rot is None else np.einsum("ij,kj->ki", rot, v)) + p, f))
+        # A red shell may match its cap. Only the shell has spherical UVs.
+        batches[shell, tuple(col)].append(((v if rot is None else np.einsum("ij,kj->ki", rot, v)) + p, f))
 
     def stick(a, b, r, c):
         a, b = np.asarray(a), np.asarray(b)
@@ -143,9 +139,10 @@ def batches(s):
     elif f == "ornament":
         r = s["size"][0] / 2
         spin = R.from_euler('z', s['winter']['phase'] * 2*np.pi).as_matrix()
-        add(s["color"], sphere(r, 64), rot=spin)
+        add(s["color"], sphere(r, 64), rot=spin, shell=True)
+        mount = WHITE if s["winter"].get("white_mount", False) else PLASTIC
         for key in ("B1-Ball", "B2-Seat"):
-            add(PLASTIC, noel(key, r if key == "B2-Seat" else None), [0, 0, r + CAP])
+            add(mount, noel(key, r if key == "B2-Seat" else None), [0, 0, r + CAP])
     elif f == "hanger":
         for key in ("A1-Tree", "A2-Eye", "Ring"):
             add(PLASTIC, noel(key))
@@ -153,85 +150,11 @@ def batches(s):
             stick([0, side, .01104], [0, 0, PIVOT], .00065, PLASTIC)
         stick([0, -.002, .01104], [0, .002, .01104], .00065, PLASTIC)
     elif f == "fir":
-        rng = np.random.default_rng(903)
-        brown = (0.115, 0.046, 0.016)
-        # Pleats gather around the cord and open again above the tie.
-        cloth = (0.49, 0.266, 0.119)
-        twine = (0.32, 0.158, 0.055)
-        profile = [
-            (0, 0), (0, 0.055), (0.004, 0.063), (0.014, 0.069),
-            (0.028, 0.071), (0.044, 0.069), (0.061, 0.059),
-            (0.074, 0.045), (0.082, 0.029), (0.085, 0.025),
-            (0.091, 0.033), (0.096, 0.049), (0.093, 0.052),
-            (0.091, 0.048), (0.087, 0.027), (0.083, 0.011),
-        ]
-        v, faces = ring(profile, 112)
-        theta = np.arctan2(v[:, 1], v[:, 0])
-        z = v[:, 2].copy()
-        fold = theta + 0.14 * np.sin(23 * z + theta * 3)
-        seam = np.maximum(0, np.sin(7 * fold + np.sin(3 * theta))) ** 4
-        cuff = np.clip((z - 0.086) / 0.009, 0, 1)
-        v[:, :2] *= (1 + 0.04 * np.sin(5 * fold) + 0.036 * np.cos(11 * fold)
-                     - 0.21 * seam * np.minimum(1, z / 0.068)
-                     + cuff * 0.15 * np.sin(3 * theta))[:, None]
-        v[:, 2] += cuff * (0.005 * np.sin(6 * fold) - 0.026 * seam)
-        add(cloth, (v, faces))
-        for height in [0.082, 0.085]:
-            add(twine, ring([(height - 0.002, 0.024), (height, 0.031),
-                             (height + 0.002, 0.026)], 48))
-        stick(v3(0, 0, 0.075), v3(0, 0, leader_root(s)), 0.012, brown)
-
-        def brush(a, b, radius, density, lift=0.0):
-            # Spiral strips along the wire. Bend the outer half up, and fan
-            # the last needles into a round cap. The wire stays on the collider.
-            frame = axis(a, b)
-            length = np.linalg.norm(b - a)
-            stick(a, b, 0.004, PINE[3])
-            n = int(length * density)
-            t = ((np.arange(n) + rng.random(n)) / n)[:, None]
-            phase = np.arange(n) * 2.39996323 + rng.uniform(-0.11, 0.11, n)
-            d = np.stack([np.cos(phase), np.sin(phase)], 1)
-            radial = d[:, :1]*frame[:, 0] + d[:, 1:]*frame[:, 1]
-            side = d[:, :1]*frame[:, 1] - d[:, 1:]*frame[:, 0]
-            curl = np.maximum(t - 0.18, 0) / 0.82
-            root = a + (b - a) * t + [0, 0, lift] * curl**2
-            pitch = rng.uniform(0.08, 0.37, (n, 1)) + 1.20 * t**31
-            blade = radial * np.cos(pitch) + frame[:, 2] * np.sin(pitch)
-            tip = root + blade * radius * rng.uniform(0.86, 1.04, (n, 1))
-            width = 0.00138 * (side + rng.uniform(-0.66, 0.66, (n, 1)) * radial)
-            v = np.stack((root - width, root + width, tip + width*0.72, tip - width*0.72), 1)
-            for c, part in zip(PINE, np.array_split(v[rng.permutation(len(v))], len(PINE))):
-                ids = np.arange(len(part))[:, None] * 4
-                add(c, (part.reshape(-1, 3), np.vstack((ids + [0,1,2], ids + [2,3,0]))))
-
-        for a, b in s["winter"]["branches"]:
-            a, b = np.array(a), np.array(b)
-            stick(a, b, 0.008, brown)
-            brush(a, b, 0.04 - 0.019*a[2], 9300, rng.uniform(0.021, 0.035))
-        for root, tip in boughs(s):
-            height = root[2]
-            # Short understory on the lowest wires and near the leader.
-            if height < 0.11:
-                stick(root, tip, 0.004, PINE[3])
-                brush(root + 0.46*(tip-root), tip, 0.017, 4100, 0.02)
-            elif height > 0.475:
-                stick(root, tip, 0.004, PINE[3])
-                brush(root, root + (tip-root)*0.91, 0.018, 5200)
-            elif 0.19 < height < 0.24 or 0.34 < height < 0.38:
-                brush(root, tip, 0.033, 8400, 0.014)
-            else:
-                brush(root, tip, 0.026, 5400)
-        # Upright inner sprays between the three load-bearing tiers.
-        for sign in (-1, 1):
-            brush(v3(0,0,0.142), v3(sign*0.175,-0.087,0.224), 0.036, 8350, 0.029)
-            brush(v3(0,0,0.291), v3(sign*0.119,-0.114,0.387), 0.032, 8100, 0.04)
-            for y in (-0.085, 0.070):
-                brush(v3(0,0,0.29), v3(sign*0.143,y,0.36), 0.031, 8200, 0.021)
-        for j in range(9):
-            az = (j + 0.25) * 2*np.pi / 9
-            u = v3(np.cos(az), np.sin(az), 0)
-            brush(v3(0,0,0.298), u*0.078 + [0,0,0.391], 0.032, 7650)
-        brush(v3(0, 0, 0.148), v3(0, 0, leader_root(s)), 0.048, 7900)
+        shift = FIR_OFFSET + [0, 0, winter_fir.COM]
+        for c, v, faces in winter_fir.batches():
+            yield False, c, (v + shift).astype("f"), faces
+        for a, b in clips(s):
+            stick(a, b, CLIP_RADIUS, PLASTIC)
     elif f == "leader":
         profile = [(z, r) for r, z in leader_profile(s)]
         add(PINE[3], ring([(profile[0][0], 0), *profile, (profile[-1][0], 0)], 24))
@@ -283,7 +206,7 @@ def batches(s):
         ):
             if (col == i).any():
                 add(c, (v, faces[col == i]))
-    for c, chunks in batches.items():
+    for (shell, c), chunks in batches.items():
         off = 0
         vs = []
         fs = []
@@ -291,14 +214,57 @@ def batches(s):
             vs.append(v)
             fs.append(f + off)
             off += len(v)
-        yield c, np.vstack(vs).astype("f"), np.vstack(fs).astype("i")
+        yield shell, c, np.vstack(vs).astype("f"), np.vstack(fs).astype("i")
+
+
+def batches(s):
+    """Untextured indexed geometry for bounds and surface queries."""
+    for _, c, v, f in _parts(s):
+        yield c, v, f
+
+
+def _materials(s):
+    """Use the same part boundaries, maps and face-varying UVs in both renderers."""
+    for shell, c, v, f in _parts(s):
+        texture = uv = None
+        # Material name, roughness and metallic fraction. Only the shell is coated.
+        finish = ("prop", .52, .08)
+        threaded = shell and s["winter"].get("design") in THREAD_COLORS
+        if shell and (threaded or s["winter"]["patterned"]):
+            texture = str(NOEL / f"{s['winter']['design']:02d}.png")
+            uv = bauble_uv(f).reshape(-1, 2)
+            finish = ("Noel_threaded", .31, .22) if threaded else ("prop", .31, .15)
+        yield c, v, f, texture, uv, finish
+
+
+def raster_records(s):
+    """One visual per material, with a common object ID for all parts."""
+    import trimesh
+
+    for i, (c, v, f, texture, uv, finish) in enumerate(_materials(s)):
+        material, rough, metal = finish
+        if s["form"] == "fir":
+            data = winter_fir.raster_data(v, f)
+        else:
+            mesh = trimesh.Trimesh(v, f, process=False)
+            xyz = v[f].reshape(-1, 3)
+            normals = mesh.vertex_normals[f].reshape(-1, 3)
+            if uv is None:
+                uv = np.zeros((len(xyz), 2), dtype="f")
+            data = np.column_stack([xyz, normals, uv]).astype("f")
+        yield dict(
+            data=data,
+            path=f"/Props/{s['name']}/Part{i}", owner=s["name"],
+            material=material, diffuse=c, tex=texture, rough=rough, metal=metal,
+            two_sided=s["form"] == "fir" and c in PINE,
+        )
 
 
 def draw(u, root, s):
     from pxr import UsdGeom as G, UsdShade as S, Gf, Vt
     from .paper import material
 
-    for i, (c, v, f) in enumerate(batches(s)):
+    for i, (c, v, f, texture, uv, finish) in enumerate(_materials(s)):
         path = root + "/Part" + str(i)
         z = G.Mesh.Define(u, path)
         z.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(v))
@@ -307,20 +273,18 @@ def draw(u, root, s):
         z.CreateSubdivisionSchemeAttr("none")
         z.CreateDoubleSidedAttr(True)
         z.CreateDisplayColorAttr([Gf.Vec3f(*map(float, c))])
-        texture = None
-        if s["form"] == "ornament" and i == 0 and s["winter"]["patterned"]:
+        if texture:
             from pxr import Sdf
 
-            texture = str(NOEL / f"{s['winter']['design']:02d}.png")
-            uv = bauble_uv(f).reshape(-1, 2)
             G.PrimvarsAPI(z).CreatePrimvar(
                 "st", Sdf.ValueTypeNames.TexCoord2fArray, "faceVarying"
             ).Set(Vt.Vec2fArray.FromNumpy(uv))
         paint = material(u, path + "Paint", tuple(map(float, c)), texture)
         if texture:
+            _, rough, metal = finish
             shader = S.Shader.Get(u, path + "Paint/Surface")
-            shader.GetInput("roughness").Set(.31)
-            shader.GetInput("metallic").Set(.15)
+            shader.GetInput("roughness").Set(rough)
+            shader.GetInput("metallic").Set(metal)
         if s["form"] == "topper":
             from pxr import Sdf
 
