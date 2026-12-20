@@ -3,10 +3,11 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 from sdk import make,specification
+from sorbonne_control.environment import POLICY_HZ
 
 
 class WinterEnv(gym.Env):
-    metadata={'render_modes':['rgb_array'],'render_fps':5}
+    metadata={'render_modes':['rgb_array'],'render_fps':POLICY_HZ}
 
     def __init__(self,task='snowmen',*,render_mode='rgb_array',**kwargs):
         if render_mode not in (None,'rgb_array'):raise ValueError(render_mode)

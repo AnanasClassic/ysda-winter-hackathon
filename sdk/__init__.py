@@ -30,7 +30,6 @@ def make(task='snowmen', **kwargs):
         from .training import TrainingSimulation as Simulation
     else:
         from runtime.episode import Simulation
-    kwargs["policy_hz"] = kwargs["camera_hz"] = 5
     return Simulation(task, **kwargs)
 
 

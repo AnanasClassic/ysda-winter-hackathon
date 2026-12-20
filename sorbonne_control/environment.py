@@ -1,7 +1,9 @@
 """One simulation clock. Physics and sensing continue between policy decisions."""
 
 from collections import deque
+import json
 import math
+from pathlib import Path
 import time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -11,11 +13,29 @@ from .scene import Scene
 from .station import DELAYS
 from .api import Action, action as normalize_action, validate_observation
 
-HZ = 125
+_CLOCK = json.loads((Path(__file__).resolve().parents[1] / "sdk/spec.json").read_text())["clock"]
+HZ = _CLOCK["controller_hz"]
+POLICY_HZ = _CLOCK["observation_hz"]
+DEADLINE_S = _CLOCK["deadline_s"]
+if HZ * DT != 1:
+    raise ValueError("Controller period differs from sdk/spec.json")
+
+
+def next_policy_time(start, now):
+    """First slot strictly after now. Stay on the episode grid after a delay."""
+    index = int((now - start) * POLICY_HZ) + 1
+    slot = start + index / POLICY_HZ
+    # Subtracting a large monotonic origin can round an exact boundary down.
+    return slot if slot > now else start + (index + 1) / POLICY_HZ
 
 
 def due(i, hz):
     return (i * HZ + hz - 1) // hz
+
+
+def next_policy_tick(tick, hz=POLICY_HZ):
+    """Next decision on the simulation grid, skipping elapsed slots."""
+    return due(tick * hz // HZ + 1, hz)
 
 
 def ticks(seconds):
@@ -87,8 +107,8 @@ class Env:
         quality="rtx-speed",
         views=CAMERAS,
         seed=0,
-        camera_hz=5,
-        policy_hz=5,
+        camera_hz=POLICY_HZ,
+        policy_hz=POLICY_HZ,
         camera_delay=None,
         command_delay=0.0,
         on_tick=None,

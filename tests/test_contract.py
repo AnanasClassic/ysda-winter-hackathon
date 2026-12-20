@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ContractTests(unittest.TestCase):
     def test_upstream(self):
         manifest = json.loads((ROOT / "upstream.json").read_text())
-        self.assertEqual(manifest["commit"], "340eb273f2d7c0a6472b5dc5f08447ccc661f07e")
+        self.assertEqual(manifest["commit"], "52e8c36aadd9d3cad14eb2ce655d9b578e40f34a")
         files = manifest["files"]
         required = {
             "sdk/spec.json", "sdk/gymnasium_env.py", "runtime/episode.py",
@@ -78,6 +78,19 @@ class ContractTests(unittest.TestCase):
                 sdk.make(engine="mujoco", **{key: 1})
         with self.assertRaises(TypeError):
             sdk.make(engine="mujoco", training="false")
+
+    def test_policy_clock(self):
+        from sorbonne_control.environment import next_policy_tick, next_policy_time
+        clock = sdk.specification()["clock"]
+        self.assertEqual(clock["observation_hz"], 5)
+        epoch = 1234567.0
+        for slot in range(5 * clock["limit_s"]):
+            t = epoch + slot / 5
+            tick = slot * 25
+            self.assertEqual(next_policy_tick(tick), tick + 25)
+            self.assertEqual(next_policy_tick(tick + 24), tick + 25)
+            self.assertEqual(next_policy_time(epoch, t), epoch + (slot + 1) / 5)
+            self.assertEqual(next_policy_time(epoch, t + .24), epoch + (slot + 2) / 5)
 
     def test_mujoco_without_cameras(self):
         spec = sdk.specification()

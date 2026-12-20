@@ -6,7 +6,7 @@ import numpy as np
 from sorbonne.model import gap
 from sorbonne_control import Env
 from sorbonne_control.control import DT,target
-from sorbonne_control.environment import due,ticks,HZ
+from sorbonne_control.environment import DEADLINE_S, next_policy_tick, ticks
 from scenarios import make
 from rig import profile,extrinsics
 from .archive import Archive
@@ -139,7 +139,7 @@ class Simulation:
                     self.request=None
                 if cmd is not None:
                     seq,action,delay=cmd
-                    late=delay>.25
+                    late=delay>DEADLINE_S
                     self.late+=int(late)
                     self.info=dict(accepted=not late,latency=delay,motion_blocked=e.blocked,
                                    reason='late' if late else e.controller.why)
@@ -151,7 +151,7 @@ class Simulation:
                         e.set_target(**action)
                     e.blocked=False
                     pending=seq
-                    next_tick=due(e.tick*e.policy_hz//HZ+1,e.policy_hz)
+                    next_tick=next_policy_tick(e.tick, e.policy_hz)
                 e.advance()
                 delay=start+e.tick*DT-time.monotonic()
                 if delay>0:time.sleep(delay)
